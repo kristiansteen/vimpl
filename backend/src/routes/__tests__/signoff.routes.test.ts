@@ -61,7 +61,7 @@ const call = async (who: string, method: string, path: string, body?: unknown) =
   return { status: r.status, body: (await r.json()) as any };
 };
 const snapshot = { processName: 'Invoice approval', description: { steps: [{ name: 'Check PO' }] } };
-const submit = (who = 'owner', approverEmail = 'mette@firma.dk') => call(who, 'POST', '/flows/f1', { approverEmail, snapshot, lang: 'en' });
+const submit = (who = 'owner', approverEmail = 'mette@firma.dk', variant?: string) => call(who, 'POST', '/flows/f1', { approverEmail, snapshot, lang: 'en', variant });
 
 describe('sign-off routes', () => {
   it('owner submits; approver gets an email; the response has no link token', async () => {
@@ -69,7 +69,7 @@ describe('sign-off routes', () => {
     expect(r.status).toBe(201);
     expect(r.body.version.version).toBe('1.0');
     expect(JSON.stringify(r.body)).not.toContain(versions[0].token);
-    expect(sent).toEqual([{ to: 'mette@firma.dk', subject: 'Owner asks you to sign off: Invoice approval v1.0' }]);
+    expect(sent).toEqual([{ to: 'mette@firma.dk', subject: 'Owner asks you to sign off the AS-IS: Invoice approval v1.0' }]);
     expect(versions[0].checksum).toMatch(/^[a-f0-9]{64}$/);
   });
 
@@ -102,7 +102,7 @@ describe('sign-off routes', () => {
     const ok = await call('mette', 'POST', `/review/${t}/decide`, { decision: 'approve' });
     expect(ok.status).toBe(200);
     expect(versions[0]).toMatchObject({ status: 'approved', decidedByEmail: 'mette@firma.dk', decidedByName: 'Mette' });
-    expect(sent.at(-1)).toEqual({ to: 'owner@firma.dk', subject: 'Mette approved Invoice approval v1.0' });
+    expect(sent.at(-1)).toEqual({ to: 'owner@firma.dk', subject: 'Mette approved the AS-IS of Invoice approval v1.0' });
 
     const again = await call('mette', 'POST', `/review/${t}/decide`, { decision: 'reject', comment: 'no' });
     expect(again.status).toBe(409);
@@ -114,6 +114,21 @@ describe('sign-off routes', () => {
     await call('mette', 'POST', `/review/${versions[0].token}/decide`, { decision: 'approve' });
     const r = await submit();
     expect(r.body.version.version).toBe('2.0');
+  });
+
+  it('AS-IS and TO-BE have their own pending request and version numbers', async () => {
+    await submit();
+    await call('mette', 'POST', `/review/${versions[0].token}/decide`, { decision: 'approve' });
+    const toBe = await submit('owner', 'mette@firma.dk', 'to-be');
+    expect(toBe.body.version).toMatchObject({ variant: 'to-be', version: '1.0' });
+    const asIs = await submit();
+    expect(asIs.body.version).toMatchObject({ variant: 'as-is', version: '2.0' });
+    expect(versions.map(v => `${v.variant}:${v.status}`)).toEqual(['as-is:approved', 'to-be:pending', 'as-is:pending']);
+    expect(sent[sent.length - 2].subject).toBe('Owner asks you to sign off the TO-BE: Invoice approval v1.0');
+  });
+
+  it('refuses an unknown variant', async () => {
+    expect((await submit('owner', 'mette@firma.dk', 'blueprint')).status).toBe(400);
   });
 
   it('a rejection needs a comment', async () => {

@@ -9,6 +9,7 @@ export interface SignoffEmail { from: string; replyTo: string; subject: string; 
 
 export interface SignoffRequestInput {
   lang: 'en' | 'da';
+  variant?: 'as-is' | 'to-be';
   kind: 'request' | 'reminder';
   ownerName: string;
   ownerEmail: string;
@@ -20,6 +21,7 @@ export interface SignoffRequestInput {
 
 export interface SignoffDecisionInput {
   lang: 'en' | 'da';
+  variant?: 'as-is' | 'to-be';
   approverName: string;
   approverEmail: string;
   processName: string;
@@ -34,26 +36,33 @@ function senderName(name: string, email: string): string {
   return clean || email;
 }
 
+type V = 'as-is' | 'to-be';
+const LABEL: Record<V, string> = { 'as-is': 'AS-IS', 'to-be': 'TO-BE' };
+
 const REQ = {
   en: {
-    subject: (o: string, p: string, v: string) => `${o} asks you to sign off: ${p} v${v}`,
-    reminderSubject: (o: string, p: string, v: string) => `Reminder: sign off ${p} v${v} for ${o}`,
+    subject: (o: string, p: string, v: string, x: V) => `${o} asks you to sign off the ${LABEL[x]}: ${p} v${v}`,
+    reminderSubject: (o: string, p: string, v: string, x: V) => `Reminder: sign off the ${LABEL[x]} of ${p} v${v} for ${o}`,
     greeting: 'Hi,',
-    intro: (o: string, p: string, v: string) => `${o} has described the current process "${p}" and asks you to sign it off as version ${v}.`,
-    reminderIntro: (o: string, p: string) => `${o} is still waiting for your sign-off of "${p}".`,
+    intro: (o: string, p: string, v: string, x: V) => x === 'to-be'
+      ? `${o} has designed the future process (TO-BE) for "${p}" and asks you, as process owner, to sign it off as version ${v}.`
+      : `${o} has described the current process (AS-IS) "${p}" and asks you, as process owner, to sign it off as version ${v}.`,
+    reminderIntro: (o: string, p: string, x: V) => `${o} is still waiting for your sign-off of the ${LABEL[x]} of "${p}".`,
     how: 'Open it to see the steps, roles and diagram. Approve it, or send it back with what needs to change. You need to be logged in with this email address.',
     cta: 'Review and sign off',
-    footer: (o: string) => `You get this email because ${o} named you as approver. Questions? Reply to this email.`,
+    footer: (o: string) => `You get this email because ${o} named you as process owner. Questions? Reply to this email.`,
   },
   da: {
-    subject: (o: string, p: string, v: string) => `${o} beder dig godkende: ${p} v${v}`,
-    reminderSubject: (o: string, p: string, v: string) => `Påmindelse: godkend ${p} v${v} for ${o}`,
+    subject: (o: string, p: string, v: string, x: V) => `${o} beder dig godkende ${LABEL[x]}: ${p} v${v}`,
+    reminderSubject: (o: string, p: string, v: string, x: V) => `Påmindelse: godkend ${LABEL[x]} af ${p} v${v} for ${o}`,
     greeting: 'Hej,',
-    intro: (o: string, p: string, v: string) => `${o} har beskrevet den nuværende proces "${p}" og beder dig godkende den som version ${v}.`,
-    reminderIntro: (o: string, p: string) => `${o} venter stadig på din godkendelse af "${p}".`,
+    intro: (o: string, p: string, v: string, x: V) => x === 'to-be'
+      ? `${o} har designet den fremtidige proces (TO-BE) for "${p}" og beder dig som procesejer godkende den som version ${v}.`
+      : `${o} har beskrevet den nuværende proces (AS-IS) "${p}" og beder dig som procesejer godkende den som version ${v}.`,
+    reminderIntro: (o: string, p: string, x: V) => `${o} venter stadig på din godkendelse af ${LABEL[x]} for "${p}".`,
     how: 'Åbn den for at se trin, roller og diagram. Godkend den, eller send den tilbage med det, der skal rettes. Du skal være logget ind med denne mailadresse.',
     cta: 'Gennemgå og godkend',
-    footer: (o: string) => `Du får denne mail, fordi ${o} har valgt dig som godkender. Spørgsmål? Svar på denne mail.`,
+    footer: (o: string) => `Du får denne mail, fordi ${o} har angivet dig som procesejer. Spørgsmål? Svar på denne mail.`,
   },
 };
 
@@ -61,8 +70,9 @@ export function signoffRequestEmail(i: SignoffRequestInput): SignoffEmail {
   const c = REQ[i.lang] ?? REQ.en;
   const owner = senderName(i.ownerName, i.ownerEmail);
   const reminder = i.kind === 'reminder';
-  const subject = reminder ? c.reminderSubject(owner, i.processName, i.version) : c.subject(owner, i.processName, i.version);
-  const intro = reminder ? c.reminderIntro(owner, i.processName) : c.intro(owner, i.processName, i.version);
+  const x: V = i.variant === 'to-be' ? 'to-be' : 'as-is';
+  const subject = reminder ? c.reminderSubject(owner, i.processName, i.version, x) : c.subject(owner, i.processName, i.version, x);
+  const intro = reminder ? c.reminderIntro(owner, i.processName, x) : c.intro(owner, i.processName, i.version, x);
   const html = aileanShell([
     para(c.greeting),
     para(intro),
@@ -80,19 +90,19 @@ export function signoffRequestEmail(i: SignoffRequestInput): SignoffEmail {
 
 const DEC = {
   en: {
-    approvedSubject: (a: string, p: string, v: string) => `${a} approved ${p} v${v}`,
-    rejectedSubject: (a: string, p: string) => `${a} sent ${p} back with changes`,
-    approved: (a: string, p: string, v: string) => `${a} has approved "${p}" as version ${v}. The approval is recorded in the flow's history and in the SOP.`,
-    rejected: (a: string, p: string) => `${a} did not approve "${p}" and asks for these changes:`,
+    approvedSubject: (a: string, p: string, v: string, x: V) => `${a} approved the ${LABEL[x]} of ${p} v${v}`,
+    rejectedSubject: (a: string, p: string, x: V) => `${a} sent the ${LABEL[x]} of ${p} back with changes`,
+    approved: (a: string, p: string, v: string, x: V) => `${a} has approved the ${LABEL[x]} of "${p}" as version ${v}. The approval is recorded in the flow's history and in the SOP.`,
+    rejected: (a: string, p: string, x: V) => `${a} did not approve the ${LABEL[x]} of "${p}" and asks for these changes:`,
     next: 'Make the changes in Ailean and submit it again.',
     cta: 'Open Ailean',
     footer: 'You get this email because you asked for this sign-off.',
   },
   da: {
-    approvedSubject: (a: string, p: string, v: string) => `${a} har godkendt ${p} v${v}`,
-    rejectedSubject: (a: string, p: string) => `${a} har sendt ${p} tilbage med rettelser`,
-    approved: (a: string, p: string, v: string) => `${a} har godkendt "${p}" som version ${v}. Godkendelsen er gemt i flowets historik og i SOP'en.`,
-    rejected: (a: string, p: string) => `${a} har ikke godkendt "${p}" og beder om disse rettelser:`,
+    approvedSubject: (a: string, p: string, v: string, x: V) => `${a} har godkendt ${LABEL[x]} af ${p} v${v}`,
+    rejectedSubject: (a: string, p: string, x: V) => `${a} har sendt ${LABEL[x]} af ${p} tilbage med rettelser`,
+    approved: (a: string, p: string, v: string, x: V) => `${a} har godkendt ${LABEL[x]} af "${p}" som version ${v}. Godkendelsen er gemt i flowets historik og i SOP'en.`,
+    rejected: (a: string, p: string, x: V) => `${a} har ikke godkendt ${LABEL[x]} af "${p}" og beder om disse rettelser:`,
     next: 'Ret processen i Ailean, og send den til godkendelse igen.',
     cta: 'Åbn Ailean',
     footer: 'Du får denne mail, fordi du har bedt om denne godkendelse.',
@@ -103,8 +113,9 @@ export function signoffDecisionEmail(i: SignoffDecisionInput): SignoffEmail {
   const c = DEC[i.lang] ?? DEC.en;
   const approver = senderName(i.approverName, i.approverEmail);
   const ok = i.decision === 'approved';
-  const subject = ok ? c.approvedSubject(approver, i.processName, i.version) : c.rejectedSubject(approver, i.processName);
-  const intro = ok ? c.approved(approver, i.processName, i.version) : c.rejected(approver, i.processName);
+  const x: V = i.variant === 'to-be' ? 'to-be' : 'as-is';
+  const subject = ok ? c.approvedSubject(approver, i.processName, i.version, x) : c.rejectedSubject(approver, i.processName, x);
+  const intro = ok ? c.approved(approver, i.processName, i.version, x) : c.rejected(approver, i.processName, x);
   const html = aileanShell([
     para(intro),
     i.comment ? quote(i.comment) : '',

@@ -256,6 +256,7 @@ model FlowVersion {
   id              String    @id @default(uuid())
   flowId          String    @map("flow_id")
   ownerId         String    @map("owner_id")
+  variant         String    @default("as-is") // as-is | to-be
   version         String
   status          String    @default("pending") // pending | approved | rejected | withdrawn
   processName     String    @map("process_name")

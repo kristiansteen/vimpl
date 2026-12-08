@@ -16,7 +16,7 @@ import prisma from '../config/database';
 import logger from '../utils/logger';
 import {
   newSignoffToken, snapshotChecksum, validateSnapshot, validateSubmit, nextVersion,
-  canDecide, validateDecision, ownerVersionView, approverView, canRemindSignoff,
+  canDecide, validateDecision, ownerVersionView, approverView, canRemindSignoff, parseVariant,
 } from '../services/signoff.policy';
 import { signoffRequestEmail, signoffDecisionEmail } from '../services/signoff.templates';
 import { AILEAN_APP_URL } from '../services/onboarding.templates';
@@ -55,7 +55,7 @@ type Version = NonNullable<Awaited<ReturnType<typeof prisma.flowVersion.findUniq
 async function sendRequest(v: Version, kind: 'request' | 'reminder') {
   const owner = await prisma.user.findUnique({ where: { id: v.ownerId }, select: { name: true, email: true } });
   const e = signoffRequestEmail({
-    lang: lang(v.language), kind,
+    lang: lang(v.language), kind, variant: v.variant === 'to-be' ? 'to-be' : 'as-is',
     ownerName: owner?.name || '', ownerEmail: owner?.email || '',
     processName: v.processName, version: v.version, note: v.note,
     link: `${APP}/?signoff=${encodeURIComponent(v.token)}`,
@@ -76,16 +76,18 @@ router.post('/flows/:flowId', async (req: AuthRequest, res: Response) => {
     if (!input.ok) { res.status(400).json({ error: input.error }); return; }
     const snap = validateSnapshot(req.body?.snapshot);
     if (!snap.ok) { res.status(400).json({ error: snap.error }); return; }
+    const variant = parseVariant(req.body?.variant);
+    if (!variant) { res.status(400).json({ error: 'variant must be as-is or to-be' }); return; }
 
-    const existing = await prisma.flowVersion.findMany({ where: { flowId: flow.id }, select: { status: true } });
+    const existing = await prisma.flowVersion.findMany({ where: { flowId: flow.id, variant }, select: { status: true, variant: true } });
     const processName = (typeof snap.value.processName === 'string' && snap.value.processName.trim()) || flow.name;
 
-    // One open request per flow: a new one replaces the pending one.
+    // One open request per flow and variant: a new one replaces the pending one.
     const created = await prisma.$transaction(async tx => {
-      await tx.flowVersion.updateMany({ where: { flowId: flow.id, status: 'pending' }, data: { status: 'withdrawn' } });
+      await tx.flowVersion.updateMany({ where: { flowId: flow.id, variant, status: 'pending' }, data: { status: 'withdrawn' } });
       return tx.flowVersion.create({
         data: {
-          flowId: flow.id, ownerId: user.id, version: nextVersion(existing), processName: processName.slice(0, 200),
+          flowId: flow.id, ownerId: user.id, variant, version: nextVersion(existing, variant), processName: processName.slice(0, 200),
           snapshot: snap.value as any, checksum: snapshotChecksum(snap.value), note: input.value.note,
           language: lang(req.body?.lang), approverEmail: input.value.approverEmail, token: newSignoffToken(),
           submittedById: user.id,
@@ -109,7 +111,7 @@ router.get('/flows/:flowId', async (req: AuthRequest, res: Response) => {
       where: { flowId: flow.id },
       orderBy: { submittedAt: 'desc' },
       select: {
-        id: true, flowId: true, version: true, status: true, processName: true, checksum: true, note: true,
+        id: true, flowId: true, variant: true, version: true, status: true, processName: true, checksum: true, note: true,
         approverEmail: true, submittedAt: true, lastSentAt: true, decidedByName: true, decidedByEmail: true,
         decidedAt: true, decisionComment: true, snapshot: false,
       },
@@ -213,7 +215,7 @@ router.post('/review/:token/decide', async (req: AuthRequest, res: Response) => 
     const owner = await prisma.user.findUnique({ where: { id: v.ownerId }, select: { email: true } });
     if (owner?.email) {
       const e = signoffDecisionEmail({
-        lang: lang(v.language), approverName: user.name || '', approverEmail: user.email,
+        lang: lang(v.language), variant: v.variant === 'to-be' ? 'to-be' : 'as-is', approverName: user.name || '', approverEmail: user.email,
         processName: v.processName, version: v.version, decision: d.value.decision, comment: d.value.comment, link: `${APP}/`,
       });
       await sendEmail(owner.email, e.subject, e.html, { from: e.from, replyTo: e.replyTo, text: e.text });

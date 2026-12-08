@@ -14,6 +14,13 @@ const REMIND_AFTER_MS = 60 * 60 * 1000;
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 export type SignoffStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
+export type Variant = 'as-is' | 'to-be';
+
+/** AS-IS (today's process) or TO-BE (the improved one); each has its own sign-off and version numbers. */
+export function parseVariant(v: unknown): Variant | null {
+  if (v === undefined || v === null || v === '' || v === 'as-is') return 'as-is';
+  return v === 'to-be' ? 'to-be' : null;
+}
 
 export function newSignoffToken(): string {
   return crypto.randomBytes(32).toString('base64url');
@@ -54,9 +61,9 @@ export function validateSubmit(body: unknown, submitterEmail: string): Result<{ 
   return { ok: true, value: { approverEmail, note: note.value } };
 }
 
-/** 1.0 for the first approval, then 2.0, 3.0 … Rejected or withdrawn requests do not use up a number. */
-export function nextVersion(rows: { status: string }[]): string {
-  return `${rows.filter(r => r.status === 'approved').length + 1}.0`;
+/** 1.0 for the first approval, then 2.0, 3.0 … per variant. Rejected or withdrawn requests do not use up a number. */
+export function nextVersion(rows: { status: string; variant?: string }[], variant: Variant = 'as-is'): string {
+  return `${rows.filter(r => r.status === 'approved' && (r.variant || 'as-is') === variant).length + 1}.0`;
 }
 
 export function canDecide(
@@ -84,7 +91,7 @@ export function canRemindSignoff(v: { status: string; lastSentAt: Date }, now: D
 }
 
 interface VersionRow {
-  id: string; flowId: string; version: string; status: string; processName: string; snapshot: unknown;
+  id: string; flowId: string; variant?: string; version: string; status: string; processName: string; snapshot: unknown;
   checksum: string; note: string; approverEmail: string; submittedAt: Date; lastSentAt: Date;
   decidedByName: string | null; decidedByEmail: string | null; decidedAt: Date | null; decisionComment: string;
 }
@@ -92,8 +99,8 @@ interface VersionRow {
 /** What the flow owner sees in the history list. Never the approval link token. */
 export function ownerVersionView(v: VersionRow, now: Date) {
   return {
-    id: v.id, flowId: v.flowId, version: v.version, status: v.status as SignoffStatus, processName: v.processName,
-    checksum: v.checksum, note: v.note, approverEmail: v.approverEmail,
+    id: v.id, flowId: v.flowId, variant: (v.variant || 'as-is') as Variant, version: v.version,
+    status: v.status as SignoffStatus, processName: v.processName, checksum: v.checksum, note: v.note, approverEmail: v.approverEmail,
     submittedAt: v.submittedAt, lastSentAt: v.lastSentAt,
     decidedBy: v.decidedByEmail ? { name: v.decidedByName, email: v.decidedByEmail } : null,
     decidedAt: v.decidedAt, decisionComment: v.decisionComment,
@@ -104,8 +111,8 @@ export function ownerVersionView(v: VersionRow, now: Date) {
 /** What the approver sees: the frozen AS-IS and who asked. */
 export function approverView(v: VersionRow, submitter: { name: string | null; email: string }) {
   return {
-    id: v.id, version: v.version, status: v.status as SignoffStatus, processName: v.processName,
-    snapshot: v.snapshot, checksum: v.checksum, note: v.note,
+    id: v.id, variant: (v.variant || 'as-is') as Variant, version: v.version, status: v.status as SignoffStatus,
+    processName: v.processName, snapshot: v.snapshot, checksum: v.checksum, note: v.note,
     submittedBy: { name: submitter.name, email: submitter.email }, submittedAt: v.submittedAt,
     decidedAt: v.decidedAt, decisionComment: v.decisionComment,
   };

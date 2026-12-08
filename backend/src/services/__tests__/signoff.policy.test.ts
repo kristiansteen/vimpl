@@ -1,5 +1,5 @@
 import {
-  snapshotChecksum, validateSnapshot, validateSubmit, nextVersion, canDecide,
+  snapshotChecksum, validateSnapshot, validateSubmit, nextVersion, canDecide, parseVariant,
   validateDecision, ownerVersionView, approverView, canRemindSignoff, MAX_SNAPSHOT_BYTES,
 } from '../signoff.policy';
 
@@ -48,7 +48,21 @@ describe('validateSubmit', () => {
   });
 });
 
+describe('parseVariant', () => {
+  it('is as-is or to-be, as-is by default', () => {
+    expect(parseVariant('to-be')).toBe('to-be');
+    expect(parseVariant('as-is')).toBe('as-is');
+    expect(parseVariant(undefined)).toBe('as-is');
+    expect(parseVariant('blueprint')).toBe(null);
+  });
+});
+
 describe('nextVersion', () => {
+  it('counts AS-IS and TO-BE separately', () => {
+    const rows = [{ status: 'approved', variant: 'as-is' }, { status: 'approved', variant: 'as-is' }, { status: 'approved', variant: 'to-be' }];
+    expect(nextVersion(rows, 'as-is')).toBe('3.0');
+    expect(nextVersion(rows, 'to-be')).toBe('2.0');
+  });
   it('starts at 1.0 and counts approved versions only', () => {
     expect(nextVersion([])).toBe('1.0');
     expect(nextVersion([{ status: 'rejected' }, { status: 'withdrawn' }])).toBe('1.0');
@@ -91,7 +105,7 @@ describe('validateDecision', () => {
 
 describe('views', () => {
   const row = {
-    id: 'v1', flowId: 'f1', version: '1.0', status: 'pending', processName: 'P', snapshot: snap, checksum: 'abc',
+    id: 'v1', flowId: 'f1', variant: 'to-be', version: '1.0', status: 'pending', processName: 'P', snapshot: snap, checksum: 'abc',
     note: 'n', approverEmail: 'a@b.dk', token: 'SECRET', submittedById: 'u1', submittedAt: new Date(0), lastSentAt: new Date(0),
     decidedByName: null, decidedByEmail: null, decidedAt: null, decisionComment: '', language: 'en',
   };
@@ -99,6 +113,10 @@ describe('views', () => {
     const v = ownerVersionView(row, new Date(0));
     expect(JSON.stringify(v)).not.toContain('SECRET');
     expect(v).not.toHaveProperty('snapshot');
+  });
+  it('both views say which variant it is', () => {
+    expect(ownerVersionView(row, new Date(0)).variant).toBe('to-be');
+    expect(approverView(row, { name: 'O', email: 'o@b.dk' }).variant).toBe('to-be');
   });
   it('approver view has the snapshot but not the token', () => {
     const v = approverView(row, { name: 'Owner', email: 'o@b.dk' });
