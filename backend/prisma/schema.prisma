@@ -242,10 +242,43 @@ model Flow {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  versions FlowVersion[]
 
   @@index([userId])
   @@map("flows")
+}
+
+// B12: sign-off and version history of a flow's AS-IS. One row per sign-off
+// request with a frozen snapshot and its checksum. Rows are only added; the
+// decision is written once. Rules in services/signoff.policy.ts.
+model FlowVersion {
+  id              String    @id @default(uuid())
+  flowId          String    @map("flow_id")
+  ownerId         String    @map("owner_id")
+  version         String
+  status          String    @default("pending") // pending | approved | rejected | withdrawn
+  processName     String    @map("process_name")
+  snapshot        Json
+  checksum        String
+  note            String    @default("")
+  language        String    @default("en")
+  approverEmail   String    @map("approver_email")
+  token           String    @unique
+  submittedById   String    @map("submitted_by_id")
+  submittedAt     DateTime  @default(now()) @map("submitted_at")
+  lastSentAt      DateTime  @default(now()) @map("last_sent_at")
+  decidedById     String?   @map("decided_by_id")
+  decidedByName   String?   @map("decided_by_name")
+  decidedByEmail  String?   @map("decided_by_email")
+  decidedAt       DateTime? @map("decided_at")
+  decisionComment String    @default("") @map("decision_comment")
+
+  flow Flow @relation(fields: [flowId], references: [id], onDelete: Cascade)
+
+  @@index([flowId])
+  @@index([approverEmail])
+  @@map("flow_versions")
 }
 
 model ApiUsage {
